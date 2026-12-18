@@ -42,7 +42,7 @@ class OldDetector:
         return ([p[:2] for p in self.pts] if self.pts else []), None
 
 
-Q = (90, 90)          # 'Q' 글쇠 한가운데 (50~135, 50~135)
+Q = (90, 90)          # 'Q' 키 한가운데 (50~135, 50~135)
 PINCH = lambda p: (p, (p[0] + 5, p[1]))
 APART = lambda p: (p, (p[0] + 80, p[1]))
 
@@ -86,11 +86,27 @@ class TypistTest(unittest.TestCase):
         t.step(PINCH((600, 600)))
         self.assertIsNone(t.step(PINCH(Q))[1])
 
-    def test_hand_lost_resets(self):
+    def test_brief_hand_loss_does_not_type_twice(self):
+        t = vk.Typist(vk.make_buttons())
+        self.assertEqual(t.step(PINCH(Q))[1].text, "Q")
+        for _ in range(vk.LOST_FRAMES):              # 손을 잠깐 놓침
+            self.assertEqual(t.step(None), (None, None))
+        self.assertIsNone(t.step(PINCH(Q))[1])
+
+    def test_long_hand_loss_releases(self):
         t = vk.Typist(vk.make_buttons())
         t.step(PINCH(Q))
-        self.assertEqual(t.step(None), (None, None))
+        for _ in range(vk.LOST_FRAMES + 1):
+            t.step(None)
         self.assertEqual(t.step(PINCH(Q))[1].text, "Q")
+
+    def test_jitter_around_threshold_types_once(self):
+        t = vk.Typist(vk.make_buttons())
+        at = lambda d: (Q, (Q[0] + d, Q[1]))
+        fired = [t.step(at(d))[1] for d in (29, 31, 29, 40, 28, 44, 29)]
+        self.assertEqual([f.text for f in fired if f], ["Q"])
+        t.step(at(vk.RELEASE_PX + 1))                 # 확실히 떼면
+        self.assertEqual(t.step(at(29))[1].text, "Q")  # 다시 입력
 
 
 class SendKey(unittest.TestCase):
@@ -156,6 +172,9 @@ class MainLoop(unittest.TestCase):
         code, shown, sent, released = self.run_main([], self.frames(4), [-1, -1, -1, 27], hands)
         self.assertEqual((code, len(shown), released), (0, 4, True))
         self.assertEqual(sent, [("press", "Q"), ("release", "Q")])
+        inside_q = lambda img: tuple(int(v) for v in img[95, 130])   # Q 키 안쪽(글자·모서리 표시와 겹치지 않는 곳)
+        self.assertEqual(inside_q(shown[0]), (175, 0, 175))                   # 가리키기만 할 때는 진한 보라
+        self.assertTrue(all(inside_q(f) == (0, 255, 0) for f in shown[1:]))  # 붙이고 있는 동안 계속 초록
 
     def test_letter_q_does_not_quit(self):
         code, shown, _, _ = self.run_main(["--no-send"], self.frames(3), [ord("q"), ord("Q"), 27], [])

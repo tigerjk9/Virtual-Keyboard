@@ -1,4 +1,4 @@
-"""파이썬으로 제작한 가상 키보드: 웹캠 앞에서 검지를 글쇠 위에 두고 중지를 붙이면 그 글자를 입력한다.
+"""파이썬으로 제작한 가상 키보드: 웹캠 앞에서 검지를 키 위에 두고 중지를 붙이면 그 글자를 입력한다.
 
 실행: python main.py            (끝내기: 화면에서 Esc 또는 창 닫기)
 옵션: --no-send (화면에만 쓰고 실제 키는 보내지 않기), --camera 1, --width 1280 --height 720
@@ -15,6 +15,8 @@ keys = [["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
         ["A", "S", "D", "F", "G", "H", "J", "K", "L", ";"],
         ["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"]]
 PINCH_PX = 30      # 검지 끝과 중지 끝이 이 거리(픽셀)보다 가까우면 '누르기'
+RELEASE_PX = 45    # 이 거리보다 벌어져야 '떼기' (경계에서 떨려 두 번 눌리지 않게)
+LOST_FRAMES = 3    # 손을 이만큼의 프레임 동안 놓쳐도 떼지 않은 것으로 본다
 TEXT_CHARS = 12    # 아래 글상자에 보이는 마지막 글자 수
 
 
@@ -92,30 +94,40 @@ class Typist:
 
     손가락을 붙인 순간 한 번만 입력한다. 다시 입력하려면 손가락을 뗐다가 붙인다
     (붙인 채로 있으면 같은 글자가 계속 들어가던 문제를 막는다).
+    붙이기는 PINCH_PX보다 가까울 때, 떼기는 RELEASE_PX보다 벌어질 때로 나누고,
+    손을 잠깐(LOST_FRAMES 프레임) 놓쳐도 떼지 않은 것으로 본다.
     """
 
     def __init__(self, buttonList):
         self.buttonList = buttonList
         self.pinching = False
+        self.lost = 0
 
     def step(self, tips):
-        """돌려주는 값: (가리키는 글쇠, 이번에 입력할 글쇠). 없으면 None."""
+        """돌려주는 값: (가리키는 키, 이번에 입력할 키). 없으면 None."""
         if tips is None:
-            self.pinching = False
+            self.lost += 1
+            if self.lost > LOST_FRAMES:
+                self.pinching = False
             return None, None
+        self.lost = 0
         index_tip, middle_tip = tips
         hover = next((b for b in self.buttonList if b.contains(index_tip)), None)
-        pinch = math.dist(index_tip, middle_tip) < PINCH_PX
-        fire = hover if (pinch and not self.pinching and hover is not None) else None
-        self.pinching = pinch
+        d = math.dist(index_tip, middle_tip)
+        fire = None
+        if not self.pinching and d < PINCH_PX:
+            self.pinching = True
+            fire = hover
+        elif self.pinching and d > RELEASE_PX:
+            self.pinching = False
         return hover, fire
 
 
-def draw_state(img, hover, fire, finalText):
+def draw_state(img, hover, pressed, finalText):
     if hover is not None:
         x, y = hover.pos
         w, h = hover.size
-        color = (0, 255, 0) if fire is hover else (175, 0, 175)
+        color = (0, 255, 0) if pressed else (175, 0, 175)   # 누르는 동안 초록
         cv2.rectangle(img, (x - 5, y - 5), (x + w + 5, y + h + 5), color, cv2.FILLED)
         cv2.putText(img, hover.text, (x + 20, y + 65),
                     cv2.FONT_HERSHEY_PLAIN, 4, (255, 255, 255), 4)
@@ -162,7 +174,7 @@ def main(argv=None):
         print("--no-send: 글자는 화면에만 써요.")
     else:
         print("입력한 글자는 지금 선택된 창으로 들어가요. 메모장 같은 창을 먼저 골라 두세요.")
-    print("검지를 글쇠 위에 두고 중지를 붙이면 입력돼요. 끝내려면 화면에서 Esc를 누르세요.")
+    print("검지를 키 위에 두고 중지를 붙이면 입력돼요. 끝내려면 화면에서 Esc를 누르세요.")
     window = "Image"
     window_seen = False   # 창 상태를 알려 주지 않는 OpenCV(일부 macOS)에서는 X로 닫기 감지를 건너뛴다
     misses = 0
@@ -183,7 +195,7 @@ def main(argv=None):
                 if keyboard is not None:
                     send_key(keyboard, fire.text)
                 finalText += fire.text
-            draw_state(img, hover, fire, finalText)
+            draw_state(img, hover, typist.pinching, finalText)
 
             cv2.imshow(window, img)
             key = cv2.waitKey(1) & 0xFF
