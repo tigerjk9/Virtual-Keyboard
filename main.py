@@ -101,6 +101,7 @@ class Typist:
     def __init__(self, buttonList):
         self.buttonList = buttonList
         self.pinching = False
+        self.pressed = None   # 이번에 붙여서 입력한 키(붙이고 있는 동안 초록으로 보임)
         self.lost = 0
 
     def step(self, tips):
@@ -109,6 +110,7 @@ class Typist:
             self.lost += 1
             if self.lost > LOST_FRAMES:
                 self.pinching = False
+                self.pressed = None
             return None, None
         self.lost = 0
         index_tip, middle_tip = tips
@@ -118,8 +120,10 @@ class Typist:
         if not self.pinching and d < PINCH_PX:
             self.pinching = True
             fire = hover
+            self.pressed = hover
         elif self.pinching and d > RELEASE_PX:
             self.pinching = False
+            self.pressed = None
         return hover, fire
 
 
@@ -195,7 +199,7 @@ def main(argv=None):
                 if keyboard is not None:
                     send_key(keyboard, fire.text)
                 finalText += fire.text
-            draw_state(img, hover, typist.pinching, finalText)
+            draw_state(img, hover, hover is not None and hover is typist.pressed, finalText)
 
             cv2.imshow(window, img)
             key = cv2.waitKey(1) & 0xFF

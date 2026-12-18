@@ -176,6 +176,16 @@ class MainLoop(unittest.TestCase):
         self.assertEqual(inside_q(shown[0]), (175, 0, 175))                   # 가리키기만 할 때는 진한 보라
         self.assertTrue(all(inside_q(f) == (0, 255, 0) for f in shown[1:]))  # 붙이고 있는 동안 계속 초록
 
+    def test_green_only_on_the_key_that_was_typed(self):
+        W = (190, 90)
+        hands = [hand(*PINCH(Q)), hand(*PINCH(W)), hand(*PINCH((600, 600))), hand(*APART(Q)), hand(*PINCH((600, 650))), hand(*PINCH(Q)), None]
+        code, shown, sent, _ = self.run_main([], self.frames(7), [-1] * 6 + [27], hands)
+        at = lambda img, x: tuple(int(v) for v in img[95, x])
+        self.assertEqual(at(shown[0], 130), (0, 255, 0))       # Q를 눌러 입력: 초록
+        self.assertEqual(at(shown[1], 230), (175, 0, 175))     # 붙인 채 W로 옮김: 입력 안 됨, 보라
+        self.assertEqual(at(shown[5], 130), (175, 0, 175))     # 키 밖에서 붙이고 Q로 옮김: 보라
+        self.assertEqual(sent, [("press", "Q"), ("release", "Q")])
+
     def test_letter_q_does_not_quit(self):
         code, shown, _, _ = self.run_main(["--no-send"], self.frames(3), [ord("q"), ord("Q"), 27], [])
         self.assertEqual((code, len(shown)), (0, 3))
