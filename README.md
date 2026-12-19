@@ -12,7 +12,6 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-저장소에 들어 있는 `venv/` 폴더는 예전에 만든 윈도우용 파이썬 3.8 환경이라 그대로 쓰지 말고, 위처럼 새로 만들어 주세요.
 처음 실행할 때 cvzone이 손 인식 모델 파일(`hand_landmarker.task`)을 실행한 폴더에 내려받아요.
 
 ## 실행
