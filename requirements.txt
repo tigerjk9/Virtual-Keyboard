@@ -1,5 +1,6 @@
 opencv-python
-cvzone
+cvzone>=2.0
 mediapipe
 numpy
-pynput
+pillow>=8.0
+pynput>=1.8
