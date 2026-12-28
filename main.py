@@ -207,11 +207,10 @@ class Typist:
     def step(self, tips, size=None):
         """돌려주는 값: (가리키는 키, 이번에 입력할 키). 없으면 None."""
         if tips is None:
-            self.lost += 1
-            self.count = 0
+            self.lost += 1      # 몇 프레임 놓친 것으로는 세던 수(count)를 버리지 않는다
             if self.lost > LOST_FRAMES:
                 self.pinching = self.ready = False
-                self.pressed = None
+                self.pressed, self.count = None, 0
             return None, None
         self.lost = 0
         hover = next((b for b in self.buttonList if b.contains(tips[0])), None)
@@ -293,16 +292,27 @@ def x_display():
 
 
 def focused_window():
-    """글자가 들어갈 창의 번호. 알 수 없으면 None."""
+    """글자가 들어갈 창을 (창 번호, 프로그램 번호)로 돌려준다. 하나라도 알 수 없으면 None.
+
+    X11은 프로그램을 껐다 켜면 창 번호를 다시 쓰므로 창 번호만으로는 같은 창인지 알 수 없다.
+    """
     try:
         if sys.platform == "win32":
             import ctypes
-            return ctypes.windll.user32.GetForegroundWindow() or None
-        if sys.platform == "darwin":
+            user32, pid = ctypes.windll.user32, ctypes.c_ulong(0)
+            window = user32.GetForegroundWindow()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            pid = pid.value
+        elif sys.platform == "darwin":
             import Quartz
             windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
-            return next((w["kCGWindowNumber"] for w in windows if w["kCGWindowLayer"] == 0), None)
-        return getattr(x_display().get_input_focus().focus, "id", None)
+            front = next(w for w in windows if w["kCGWindowLayer"] == 0)
+            window, pid = front["kCGWindowNumber"], front["kCGWindowOwnerPID"]
+        else:
+            # 프로그램이 스스로 적는 _NET_WM_PID는 없는 창(Tk 등)이 있어, X 서버가 아는 번호를 묻는다
+            window = x_display().get_input_focus().focus.id
+            pid = x_display().res_query_client_ids([(window, 2)]).ids[0].value[0]     # 2: LocalClientPID
+        return (window, pid) if window and pid > 0 else None
     except Exception:       # 창을 모르면 지우기를 보내지 않을 뿐이라 이유를 가리지 않는다
         return None
 
@@ -719,7 +729,7 @@ def draw_state(img, hover, pressed, finalText):
 
 def draw_tips(img, tips, pinched):
     """손끝 표시: 떨어져 있으면 흰 고리 두 개(누르는 검지는 속에 점), 붙이면 노란 마름모 하나."""
-    r = max(6, img.shape[0] // 60)
+    r = max(6, min(img.shape[:2]) // 60)     # 세로로 긴 화면은 키가 작으므로 짧은 쪽에 맞춘다
     if pinched:
         (x, y), r = tips[0], int(r * 1.6)
         shape = np.array([[x, y - r], [x + r, y], [x, y + r], [x - r, y]], np.int32)
@@ -866,8 +876,8 @@ def run(cap, detector, writer):
         key = cv2.waitKey(1) & 0xFF
         if key == 27:   # Esc. 글자 키는 가상 키보드가 보낸 것일 수 있어 끝내기로 쓰지 않는다
             return 0
-        if key < 127 and writer.sent and writer.sent[-1] and chr(key) == writer.text[-1]:
-            writer.problem = "echo"     # 방금 보낸 글자가 이 창으로 돌아왔다
+        if key < 127 and writer.sent and writer.sent[-1] and chr(key).lower() == writer.text[-1].lower():
+            writer.problem = "echo"     # 방금 보낸 글자가 이 창으로 돌아왔다(Qt 창은 Q를 q로 알려 준다)
         visible = window_visible()
         if visible is None or (window_seen and visible < 1):    # 창을 X로 닫음
             return 0

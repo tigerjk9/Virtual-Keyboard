@@ -267,8 +267,8 @@ class MainLoop(unittest.TestCase):
     def test_letter_coming_back_to_own_window_is_told(self):
         with mock.patch.object(vk, "render", side_effect=lambda img, board: (boards.append(board), img)[1]):
             boards = []
-            self.run_main([], self.frames(2), [ord("Q"), 27], [hand(*PINCH(Q))])
-        self.assertEqual(boards[0].writer.problem, "echo")
+            self.run_main([], self.frames(2), [113, 27], [hand(*PINCH(Q))])     # 대문자 Q를 보내도 Qt 창은 113(q)을 준다
+        self.assertEqual((boards[0].writer.text, boards[0].writer.problem), ("Q", "echo"))
 
 
 def real_hand(key, gap, size=100, buttons=None, dx=0):
@@ -295,17 +295,26 @@ class PinchRatio(unittest.TestCase):
             self.assertEqual(self.types([OPEN, 0.42, 0.42, 0.42], size), "", size)
 
     def test_one_wrong_frame_does_not_type(self):
-        self.assertEqual(self.types([OPEN, CLOSE, OPEN, CLOSE, None, CLOSE, OPEN]), "")
+        self.assertEqual(self.types([OPEN, CLOSE, OPEN, CLOSE, None, OPEN, CLOSE, OPEN]), "")
+
+    def test_missed_frames_do_not_restart_the_count(self):
+        for missed in range(vk.LOST_FRAMES + 1):
+            self.assertEqual(self.types([OPEN, CLOSE] + [None] * missed + [CLOSE, OPEN]), "Q", missed)
+        lost = [None] * (vk.LOST_FRAMES + 1)            # 오래 놓쳤으면 새로 나타난 손이다
+        self.assertEqual(self.types([OPEN, CLOSE] + lost + [CLOSE] * 4), "")
+        self.assertEqual(self.types([OPEN, CLOSE] + lost + [CLOSE, 0.42, CLOSE, CLOSE]), "Q")
+        self.assertEqual(self.types([CLOSE, None, CLOSE, CLOSE]), "")
 
     def test_hand_that_appears_pinched_does_not_type(self):
         self.assertEqual(self.types([CLOSE] * 5 + [OPEN, CLOSE, CLOSE]), "Q")
         self.assertEqual(self.types([OPEN, CLOSE, CLOSE] + [None] * (vk.LOST_FRAMES + 1) + [CLOSE] * 4), "Q")
 
     def test_starting_outside_or_passing_by_does_not_type(self):
-        for path, typed in ((((600, 600), "Q", "Q", "Q"), ""), (("Q", "W", "E"), ""), (("Q", "W", "W"), "W")):
+        for path, typed in ((((600, 600), "Q", "Q", "Q"), ""), (("Q", "W", "E"), ""), (("Q", "W", "W"), "W"),
+                            (("Q", None, "W", None, "E"), "")):         # 옮기는 중에 놓쳐도 헛 입력이 없다
             t = vk.Typist(vk.make_buttons(1280, 720))
             t.step(*real_hand("Q", OPEN))
-            fired = [t.step(*real_hand(key, CLOSE))[1] for key in path]
+            fired = [t.step(*(real_hand(key, CLOSE) if key else (None, None)))[1] for key in path]
             self.assertEqual("".join(f.text for f in fired if f), typed, path)
 
     def test_hand_size(self):
@@ -454,6 +463,30 @@ class Safety(BoardCase):
         self.assertEqual(self.outside, "남의 글")
         self.type("AB", vk.SEND, *[vk.BACK] * 3, "C", vk.SEND, *[vk.BACK] * 6)    # 껐다 켜면 0부터
         self.assertEqual((self.outside, self.board.writer.text), ("남의 글AB", ""))
+
+    def test_switching_off_and_on_starts_from_zero(self):
+        self.type("AB", vk.SEND, vk.SEND, vk.BACK)      # 꺼 둔 사이에 그 창의 글이 바뀌었을 수 있다
+        self.assertEqual((self.outside, self.board.writer.text), ("남의 글AB", "A"))
+        self.type("C", vk.BACK, vk.BACK)
+        self.assertEqual((self.outside, self.board.writer.text), ("남의 글AB", ""))
+
+    @unittest.skipUnless(importlib.util.find_spec("Xlib"), "python-xlib은 리눅스에서만 깔린다")
+    def test_restarted_program_with_the_same_window_number(self):
+        mock.patch.stopall()
+        display, number = mock.MagicMock(), lambda pid: mock.Mock(ids=[mock.Mock(value=[pid])])
+        display.get_input_focus.return_value.focus.id = 0x400016
+        display.res_query_client_ids.return_value = number(100)
+        with mock.patch.object(vk, "x_display", lambda: display), mock.patch.object(vk.sys, "platform", "linux"), \
+             mock.patch.object(vk, "plain_key", lambda c: c), mock.patch.object(vk, "send_backspace") as back:
+            self.type("AB", vk.BACK)
+            self.assertEqual(back.call_count, 1)
+            display.res_query_client_ids.return_value = number(101)     # 껐다 켜면 창 번호는 같고 프로그램만 다르다
+            self.type(vk.BACK, "CD")
+            for unknown in (number(0), mock.Mock(ids=[])):              # 프로그램을 모르면 0부터
+                display.res_query_client_ids.return_value = unknown
+                self.assertIsNone(vk.focused_window())
+                self.type(vk.BACK)
+            self.assertEqual(back.call_count, 1)
 
     def test_count_restarts_when_window_changes_or_is_unknown(self):
         self.type("AB")
@@ -637,6 +670,15 @@ class Look(BoardCase):
         self.assertTrue(bright[0] * 2 < bright[1] and bright[1] * 1.3 < bright[2], bright)
         hand_seen = vk.key_tile("key", 100, 84)[1][42, 20]
         self.assertGreater(hand_seen.min(), 100)                # 키가 반투명해 손이 비친다
+
+    def test_tip_mark_is_smaller_than_a_key(self):
+        for width, height in ((1280, 720), (720, 1280), (640, 480), (480, 640)):
+            img = np.zeros((height, width, 3), np.uint8)
+            vk.draw_tips(img, ((width // 2, height // 2),) * 2, True)
+            ys, xs = np.nonzero(img.any(axis=2))
+            key = vk.make_buttons(width, height)[0].size
+            self.assertLess(np.ptp(xs), key[0] * 0.8, (width, height))
+            self.assertLess(np.ptp(ys), key[1] * 0.8, (width, height))
 
     def test_text_box_shows_the_end(self):
         w, h = 575, 57
